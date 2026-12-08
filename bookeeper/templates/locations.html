@@ -97,15 +97,5 @@
     {% else %}
         <p class="card">No storages yet. <a href="{{ url_for('locations', add=1) }}">Add one</a>, such as the kitchen or the study, to get started.</p>
     {% endfor %}
-    {% if zones %}
-    <details class="card">
-        <summary>Fullness</summary>
-        <form class="fields coordinates" method="post" action="{{ url_for('set_capacity') }}">
-            <input type="hidden" name="csrf" value="{{ session.csrf }}">
-            <label>Slots look full at this many books <input name="capacity" type="number" min="1" max="9999" value="{{ capacity }}"></label>
-            <button type="submit">Save</button>
-        </form>
-    </details>
-    {% endif %}
 {% endif %}
 {% endblock %}

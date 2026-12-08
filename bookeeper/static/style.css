@@ -199,6 +199,22 @@ summary { cursor: pointer; }
 .sort-list li { padding-block: .35rem; }
 .sort-form { align-items: end; }
 .sort-list span { display: block; }
+.settings-stack { display: grid; gap: .75rem; }
+.inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.card > .inline-form + .inline-form { margin-block-start: .6rem; }
+.inline-form > label:not(.check) { display: flex; align-items: center; gap: .5rem; }
+.inline-form input, .inline-form select { width: auto; }
+.inline-form input:not([type="checkbox"]) { width: 14rem; max-width: 100%; }
+.inline-form input[type="number"] { width: 6rem; }
+.inline-form > .check { align-self: center; }
+/* One shared column grid for all member rows, so their controls line up. */
+.member-list { display: grid; grid-template-columns: max-content max-content max-content max-content; gap: 0 1.25rem; margin-block: 0 .5rem; }
+.member-list > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.compact-list.member-list > li { padding-inline: 0; }
+@media (max-width: 52rem) {
+    .member-list { grid-template-columns: minmax(0, 1fr); }
+    .member-list > li { gap: .5rem; }
+}
 .compact-list { list-style: none; padding: 0; }
 .compact-list > li { padding: .6rem .85rem; }
 .compact-list > li + li { border-top: 1px solid var(--line); }
@@ -1155,6 +1171,8 @@ summary { cursor: pointer; }
 }
 :root[data-theme="pixel"] .main-nav { flex-wrap: wrap; overflow: visible; gap: 4px 6px; }
 :root[data-theme="pixel"] .nav-panel { flex: 1 1 0; min-width: 0; flex-wrap: wrap; gap: 4px 6px; }
+/* The collapsed menu opens below the brand on its own full-width row, as in the other themes. */
+@media (max-width: 76rem) { :root[data-theme="pixel"] .nav-panel { flex-basis: 100%; flex-wrap: nowrap; } }
 :root[data-theme="pixel"] .theme-control { width: auto; }
 :root[data-theme="pixel"] .brand { color: #ffb347; text-shadow: 3px 3px 0 #000; }
 :root[data-theme="pixel"] .brand img { image-rendering: pixelated; }

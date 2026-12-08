@@ -76,8 +76,8 @@
         <div class="heading"><h2 id="home-stats">{{ icon('stats') }} Library activity</h2><a href="{{ url_for('household.stats') }}">All stats</a></div>
         <dl class="home-metrics">
             <div><dt>Copies in the library</dt><dd>{{ activity.copies }}</dd></div>
-            <div><dt>Copies read</dt><dd>{{ activity.copies_read }}</dd></div>
-            <div><dt>Reads finished this year</dt><dd>{{ activity.finished_this_year }}</dd></div>
+            <div><dt>Copies you have read</dt><dd>{{ activity.copies_read }}</dd></div>
+            <div><dt>Your reads this year</dt><dd>{{ activity.finished_this_year }}</dd></div>
         </dl>
         {% include "activity-chart.html" %}
     </section>

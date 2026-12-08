@@ -23,10 +23,15 @@ from bookeeper.quotes import (
 )
 from bookeeper.service import ALL_INTERFACES, HOST, SCANNER_ASSETS, Service, ensure_npm_packages, main
 from bookeeper.version import build_version
+from bookeeper.accounts import AccountStore
 from bookeeper.storage import Store
 
 
 PASSWORD = "test-only password"
+
+
+def household_store(directory, household="home"):
+    return Store(Path(directory) / "households" / household)
 
 
 class ServiceTests(unittest.TestCase):
@@ -93,7 +98,7 @@ class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.store = Store(Path(self.directory.name))
+        self.store = household_store(self.directory.name)
         self.app = create_app({"TESTING": True, "DATA_DIR": self.directory.name})
         self.client = self.app.test_client()
         self.add_user("Alice")
@@ -128,7 +133,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.client.get("/").location, "/login")
         self.assertEqual(self.client.get("/locations").location, "/login")
         self.login()
-        self.assertNotEqual(self.store.read()["users"]["alice"], PASSWORD)
+        self.assertNotEqual(AccountStore(Path(self.directory.name)).read()["users"]["alice"]["password"], PASSWORD)
         denied = self.client.post("/copies/new", data={"title": "Should not be saved"})
         self.assertEqual(denied.status_code, 400)
         self.assertEqual(self.post("/copies/new", title="Shared catalog").status_code, 302)
@@ -312,7 +317,7 @@ class SetupTests(unittest.TestCase):
                 if not accepted:
                     self.assertNotEqual(result.exit_code, 0)
                     self.assertIn("at least 12 characters", result.output)
-                    self.assertEqual(Store(Path(directory)).read()["users"], {})
+                    self.assertEqual(AccountStore(Path(directory)).read()["users"], {})
                     continue
                 self.assertEqual(result.exit_code, 0, result.output)
 
@@ -343,7 +348,7 @@ class SetupTests(unittest.TestCase):
             self.assertNotEqual(repeated.exit_code, 0)
             self.assertIn("An account already exists.", repeated.output)
             self.assertNotIn("Username:", repeated.output)
-            self.assertEqual(set(Store(Path(directory)).read()["users"]), {"owner"})
+            self.assertEqual(set(AccountStore(Path(directory)).read()["users"]), {"owner"})
 
 
 class ScannerAssetTests(unittest.TestCase):
@@ -448,7 +453,7 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.store = Store(Path(directory.name))
+        self.store = household_store(directory.name)
         self.app = create_app({"TESTING": True, "DATA_DIR": directory.name, "PUBLIC_URL": "https://books.home.arpa"})
         for username in ("owner", "member"):
             result = self.app.test_cli_runner().invoke(
@@ -479,11 +484,12 @@ class WorkflowTests(unittest.TestCase):
         for copy_id in (first, second):
             self.assertEqual(self.submit(self.owner, f"/copies/{copy_id}/reading", status="reading").status_code, 302)
         with self.store.edit() as library:
-            library["reading"][first]["status_since"] = "2020-01-01T00:00:00+00:00"
-            library["reading"][legacy] = {"status": "reading", "dates": []}
+            library["reading"]["owner"][first]["status_since"] = "2020-01-01T00:00:00+00:00"
+            library["reading"]["owner"][legacy] = {"status": "reading", "dates": []}
         self.assertEqual(self.submit(self.owner, f"/copies/{first}/reading", status="reading").status_code, 302)
-        self.assertEqual(self.store.read()["reading"][first]["status_since"], "2020-01-01T00:00:00+00:00")
-        home = self.member.get("/").data.decode()
+        self.assertEqual(self.store.read()["reading"]["owner"][first]["status_since"], "2020-01-01T00:00:00+00:00")
+        self.assertNotIn("Second read", self.member.get("/").data.decode().split("Reading now")[1].split("My wishlist")[0])
+        home = self.owner.get("/").data.decode()
         home = home[home.index("Reading now"):home.index("My wishlist")]
         self.assertLess(home.index("Second read"), home.index("First read"))
         self.assertLess(home.index("First read"), home.index("Legacy read"))
@@ -588,12 +594,13 @@ class WorkflowTests(unittest.TestCase):
         path = f"/copies/{copy_id}/reading"
         self.assertEqual(self.submit(self.owner, path, status="finished").status_code, 302)
         self.assertIn(b"Finished: date unknown", self.owner.get(f"/copies/{copy_id}/edit").data)
-        self.assertEqual(self.store.read()["reading"][copy_id]["dates"], [])
+        self.assertEqual(self.store.read()["reading"]["owner"][copy_id]["dates"], [])
         for client in (self.member, self.owner):
             self.assertEqual(self.submit(client, path, status="finished", finished=today).status_code, 302)
         stats = self.member.get("/stats").data
-        self.assertIn(b'class="metric">2</p>', stats)
-        self.assertIn(b"1 added, 2 finished", stats)
+        # Reading history is personal: the member only sees their own finished read.
+        self.assertIn(b'class="metric">1</p>', stats)
+        self.assertIn(b"1 added, 1 finished", stats)
         self.assertIn(b"Travel", stats)
         self.assertIn(b'<dt>Finished</dt><dd>1</dd>', stats)
         lent = dict(direction="lent", copy_id=copy_id, person="A friend", started=today)
@@ -663,6 +670,16 @@ class WorkflowTests(unittest.TestCase):
         positions = [page.index(title) for title in ("Kvinden i buret", "Emma", "Bleak House", "Ulysses", "River Atlas")]
         self.assertEqual(positions, sorted(positions))
 
+    def test_stats_genres_link_to_sorting_filtered_by_genre(self):
+        self.assertEqual(self.submit(self.owner, "/copies/new", title="Map Book", genre="Travel, Maps").status_code, 302)
+        self.assertEqual(self.submit(self.owner, "/copies/new", title="Crime Book", genre="Crime").status_code, 302)
+        self.assertIn(b'href="/sorting?genre=Maps">Maps</a>', self.owner.get("/stats").data)
+        page = self.owner.get("/sorting?genre=maps").data
+        self.assertIn(b"Map Book", page)
+        self.assertNotIn(b"Crime Book", page)
+        self.assertIn(b'<option value="Maps" selected>', page)
+        self.assertIn(b"Crime Book", self.owner.get("/sorting?genre=").data)
+
 
 class QuoteTests(unittest.TestCase):
     WIKITEXT = (
@@ -676,7 +693,7 @@ class QuoteTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.store = Store(Path(directory.name))
+        self.store = household_store(directory.name)
         self.app = create_app({"TESTING": True, "DATA_DIR": directory.name, "QUOTES": True})
         self.app.test_cli_runner().invoke(args=["add-user", "alice"], input=f"{PASSWORD}\n{PASSWORD}\n")
         with self.store.edit() as library:
@@ -780,6 +797,167 @@ class VersionTests(unittest.TestCase):
         self.assertIn(b"Version 3fa9c1e", page.data)
 
 
+class HouseholdTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.app = create_app({"TESTING": True, "DATA_DIR": directory.name})
+        self.cli("add-user", "anna")
+        self.cli("add-user", "bert")
+        self.cli("add-household", "smiths", "sam", "--name", "The Smiths")
+
+    def cli(self, *args, ok=True):
+        result = self.app.test_cli_runner().invoke(args=list(args), input=f"{PASSWORD}\n{PASSWORD}\n")
+        self.assertEqual(result.exit_code == 0, ok, result.output)
+        return result.output
+
+    def sign_in(self, username, password=PASSWORD):
+        client = self.app.test_client()
+        client.get("/login")
+        response = self.submit(client, "/login", username=username, password=password)
+        self.assertEqual(response.location, "/", username)
+        client.get("/")
+        return client
+
+    def submit(self, client, path, **data):
+        with client.session_transaction() as session:
+            csrf = session["csrf"]
+        return client.post(path, data={**data, "csrf": csrf})
+
+    def test_households_share_nothing(self):
+        anna, sam = self.sign_in("anna"), self.sign_in("sam")
+        self.assertEqual(self.submit(anna, "/copies/new", title="Home book").status_code, 302)
+        self.assertEqual(self.submit(sam, "/copies/new", title="Smith book").status_code, 302)
+        self.submit(anna, "/todo", text="Home idea")
+        self.assertNotIn(b"Home book", sam.get("/catalog").data)
+        self.assertNotIn(b"Smith book", anna.get("/catalog").data)
+        self.assertNotIn(b"Home idea", sam.get("/todo").data)
+        home_copy = next(iter(household_store(self.directory).read()["copies"]))
+        self.assertEqual(sam.get(f"/copies/{home_copy}/edit").status_code, 404)
+        self.assertEqual(self.submit(sam, f"/copies/{home_copy}/delete").status_code, 404)
+        self.assertEqual([book["title"] for book in household_store(self.directory, "smiths").read()["copies"].values()],
+                         ["Smith book"])
+        # Admins only see and manage their own household's members.
+        settings = sam.get("/settings").data
+        self.assertIn(b"The Smiths", settings)
+        self.assertNotIn(b"anna", settings)
+        self.assertEqual(self.submit(sam, "/settings/users/anna/remove", confirm="yes").status_code, 404)
+        self.assertEqual(self.submit(sam, "/settings/users/anna/password", password=PASSWORD + "x").status_code, 404)
+        self.assertEqual(anna.get("/").status_code, 200)
+
+    def test_roles_and_member_management(self):
+        anna, bert = self.sign_in("anna"), self.sign_in("bert")
+        self.assertIn(b"/settings", anna.get("/").data)
+        self.assertNotIn(b"/settings", bert.get("/").data)
+        for path in ("/settings", "/backup"):
+            self.assertEqual(bert.get(path).status_code, 403)
+        self.assertEqual(self.submit(bert, "/settings/users", username="eve", password=PASSWORD).status_code, 403)
+        self.assertEqual(self.submit(bert, "/copies/new", title="Users manage books").status_code, 302)
+
+        self.assertEqual(self.submit(anna, "/settings/users", username="carl", password="short").status_code, 409)
+        self.assertEqual(self.submit(anna, "/settings/users", username="sam", password=PASSWORD).status_code, 409)
+        self.assertEqual(self.submit(anna, "/settings/users", username="Carl", password=PASSWORD).status_code, 302)
+        carl = self.sign_in("carl")
+        self.assertEqual(carl.get("/settings").status_code, 403)
+        self.assertEqual(self.submit(anna, "/settings/capacity", capacity="12").status_code, 302)
+        self.assertEqual(household_store(self.directory).read()["slot_capacity"], 12)
+
+        self.assertEqual(self.submit(anna, "/settings/users/anna/role", role="user").status_code, 409)
+        self.assertEqual(self.submit(anna, "/settings/users/anna/remove", confirm="yes").status_code, 409)
+        self.assertEqual(self.submit(anna, "/settings/users/bert/role", role="admin").status_code, 302)
+        self.assertEqual(bert.get("/settings").status_code, 200)
+
+        copy_id = next(iter(household_store(self.directory).read()["copies"]))
+        self.submit(carl, "/wishlist", title="Carl wish")
+        self.submit(carl, f"/copies/{copy_id}/reading", status="reading")
+        self.submit(carl, f"/copies/{copy_id}/note", note="Carl note")
+        self.assertEqual(self.submit(anna, "/settings/users/carl/remove").status_code, 400)
+        self.assertEqual(self.submit(anna, "/settings/users/carl/remove", confirm="yes").status_code, 302)
+        self.assertEqual(carl.get("/").location, "/login")
+        library = household_store(self.directory).read()
+        self.assertNotIn("carl", {*library.get("wishlists", {}), *library.get("notes", {}), *library.get("reading", {})})
+
+        self.assertEqual(self.submit(anna, "/settings/users/bert/password", password=f"{PASSWORD}2").status_code, 302)
+        self.assertEqual(bert.get("/").location, "/login")
+        self.sign_in("bert", f"{PASSWORD}2")
+
+    def test_cli_requires_household_choice_and_can_remove_a_household(self):
+        self.assertIn("several households", self.cli("add-user", "dora", ok=False))
+        self.assertIn("member in household smiths", self.cli("add-user", "dora", "--household", "smiths").replace("user in", "member in"))
+        self.assertIn("already taken", self.cli("add-household", "jones", "dora", ok=False))
+        self.cli("set-role", "dora", "admin")
+        self.cli("set-role", "sam", "user")
+        self.assertIn("at least one admin", self.cli("set-role", "dora", "user", ok=False))
+        listing = self.cli("list-households")
+        self.assertIn("smiths (The Smiths)", listing)
+        self.assertIn("dora  admin", listing)
+        sam = self.sign_in("sam")
+        result = self.app.test_cli_runner().invoke(args=["remove-household", "smiths", "--yes"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(sam.get("/").location, "/login")
+        self.assertFalse((self.directory / "households" / "smiths").exists())
+        self.assertEqual(len(list((self.directory / "removed-households").iterdir())), 1)
+        self.assertEqual(set(AccountStore(self.directory).read()["users"]), {"anna", "bert"})
+
+
+class MigrationTests(unittest.TestCase):
+    def test_single_library_becomes_the_default_household(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "snapshots").mkdir()
+            (path / "snapshots" / "bookeeper-20250101T000000-abcdef12.json").write_text("{}", encoding="utf-8")
+            copy = dict(id="b" * 32, title="Old book", author="", series="", isbn="", tags=[], location_id="")
+            old = {
+                "session_key": "k" * 64, "users": {"first": "hash-1", "second": "hash-2"}, "sessions": {"first": "t"},
+                "copies": {copy["id"]: copy}, "storages": {}, "units": {},
+                "reading": {copy["id"]: {"status": "finished", "dates": ["2024-01-01"]}},
+                "wishlists": {"second": {}},
+            }
+            (path / "library.json").write_text(json.dumps(old), encoding="utf-8")
+            app = create_app({"TESTING": True, "DATA_DIR": directory})
+            self.assertEqual(app.secret_key, "k" * 64)
+            accounts = AccountStore(path).read()
+            self.assertEqual(accounts["users"]["first"], {"password": "hash-1", "household": "home", "role": "admin"})
+            self.assertEqual(accounts["users"]["second"]["role"], "user")
+            self.assertEqual(accounts["sessions"], {"first": "t"})
+            library = household_store(directory).read()
+            self.assertEqual(library["reading"], {"first": old["reading"]})
+            self.assertEqual(set(library), {"copies", "storages", "units", "reading", "wishlists"})
+            self.assertTrue((path / "households" / "home" / "snapshots").is_dir())
+            self.assertFalse((path / "library.json").exists())
+            self.assertTrue((path / "library.json.migrated").exists())
+            create_app({"TESTING": True, "DATA_DIR": directory})
+            self.assertEqual(household_store(directory).read()["copies"], old["copies"])
+
+    def test_shared_reading_from_old_snapshots_goes_to_the_restoring_admin(self):
+        with TemporaryDirectory() as directory:
+            app = create_app({"TESTING": True, "DATA_DIR": directory})
+            for name in ("admin", "reader"):
+                app.test_cli_runner().invoke(args=["add-user", name], input=f"{PASSWORD}\n{PASSWORD}\n")
+            store = household_store(directory)
+            copy = dict(id="c" * 32, title="T", author="", series="", isbn="", tags=[], location_id="")
+            record = {"status": "reading", "dates": []}
+            client = app.test_client()
+            client.get("/login")
+            with client.session_transaction() as session:
+                csrf = session["csrf"]
+            client.post("/login", data={"csrf": csrf, "username": "admin", "password": PASSWORD})
+            client.get("/")
+            with client.session_transaction() as session:
+                csrf = session["csrf"]
+            for version, reading, expected in (
+                (2, {copy["id"]: record}, {"admin": {copy["id"]: record}}),
+                (3, {"reader": {copy["id"]: record}, "stranger": {copy["id"]: record}}, {"reader": {copy["id"]: record}}),
+            ):
+                snapshot = {"version": version, "copies": {copy["id"]: copy}, "storages": {}, "units": {}, "reading": reading, "loans": {}}
+                response = client.post("/backup/restore", data={
+                    "csrf": csrf, "confirm": "yes", "snapshot": (io.BytesIO(json.dumps(snapshot).encode()), "s.json"),
+                })
+                self.assertEqual(response.status_code, 302, response.data)
+                self.assertEqual(store.read()["reading"], expected)
+
+
 class DataTests(unittest.TestCase):
     def test_activity_window_crosses_year_and_counts_rereads(self):
         with TemporaryDirectory() as directory:
@@ -790,11 +968,12 @@ class DataTests(unittest.TestCase):
                     if stamp:
                         book["added_on"] = stamp
                     library["copies"][key] = book
-                library["reading"] = {
+                library["reading"] = {"alice": {
                     "recent": {"status": "finished", "dates": ["2024-12-20", "2025-01-10"]},
                     "old": {"status": "finished", "dates": []},
-                }
-            result = activity(store.read(), date(2025, 1, 15))
+                }}
+            self.assertEqual(activity(store.read(), "bob", date(2025, 1, 15)).copies_read, 0)
+            result = activity(store.read(), "alice", date(2025, 1, 15))
             self.assertEqual((result.copies, result.copies_read, result.finished_this_year, result.undated_copies), (3, 2, 1, 1))
             self.assertEqual((result.months[0].label, result.months[-1].label), ("Feb 2024", "Jan 2025"))
             self.assertEqual([(month.added, month.finished) for month in result.months[-2:]], [(1, 1), (0, 1)])

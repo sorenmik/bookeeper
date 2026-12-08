@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "icons.html" import icon %}
+{% block title %}Settings · Bookeeper{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="muted">Household: {{ g.household_name }}. Only admins see this page.</p>
+
+<div class="settings-stack">
+<section class="card">
+    <h2>Members</h2>
+    <ul class="compact-list member-list" aria-label="Household members">
+        {% for name, account in members %}
+        <li>
+            <strong>{{ name }}{% if name == g.user %} <small>(you)</small>{% endif %}</strong>
+            <form class="inline-form" method="post" action="{{ url_for('settings.change_role', username=name) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <select name="role" aria-label="Role for {{ name }}">
+                    {% for role in roles %}<option value="{{ role }}"{% if role == account.role %} selected{% endif %}>{{ 'Admin' if role == 'admin' else 'User' }}</option>{% endfor %}
+                </select>
+                <button type="submit">Save role</button>
+            </form>
+            <form class="inline-form" method="post" action="{{ url_for('settings.change_password', username=name) }}"
+                  title="Signs {{ 'you' if name == g.user else name }} out on every device">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <input name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" required
+                       placeholder="New password" aria-label="New password for {{ name }}">
+                <button type="submit">Set password</button>
+            </form>
+            {% if name != g.user %}
+            <form class="inline-form" method="post" action="{{ url_for('settings.remove_user', username=name) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <label class="check" title="Also deletes their wishlist, notes and reading history"><input type="checkbox" name="confirm" value="yes" required> Confirm</label>
+                <button class="danger" type="submit">Remove</button>
+            </form>
+            {% else %}<span></span>{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    <p class="muted">Setting a password signs that member out on every device. Removing a member also deletes their wishlist, notes and reading history.</p>
+</section>
+
+<form class="card" method="post" action="{{ url_for('settings.add_user') }}">
+    <h2>Add a member</h2>
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <div class="inline-form">
+        <input name="username" required maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}" autocomplete="off"
+               placeholder="Username" aria-label="Username">
+        <input name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" required
+               placeholder="Password ({{ min_password }}+ characters)" aria-label="Password">
+        <select name="role" aria-label="Role">
+            <option value="user" selected>User</option>
+            <option value="admin">Admin</option>
+        </select>
+        <button class="primary" type="submit">Add member</button>
+    </div>
+    <p class="muted">Admins can change settings, manage members and restore backups. Everyone can manage the books.</p>
+</form>
+
+<div class="cards">
+    <section class="card">
+        <h2>Library</h2>
+        <form class="inline-form" method="post" action="{{ url_for('settings.rename_household') }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <label>Household name <input name="name" required maxlength="80" value="{{ g.household_name }}"></label>
+            <button type="submit">Rename</button>
+        </form>
+        <form class="inline-form" method="post" action="{{ url_for('settings.capacity') }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <label>Slots look full at <input name="capacity" type="number" min="1" max="9999" value="{{ capacity }}"> books</label>
+            <button type="submit">Save</button>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>Backup</h2>
+        <p>Save or restore snapshots of this household's library, or export the catalog as CSV.</p>
+        <a class="button" href="{{ url_for('backups.index') }}">{{ icon('backup') }} Open backups</a>
+    </section>
+</div>
+</div>
+{% endblock %}

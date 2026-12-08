@@ -23,14 +23,16 @@ class LibraryActivity:
     peak: int
 
 
-def activity(library: Library, today: date) -> LibraryActivity:
+def activity(library: Library, user: str, today: date) -> LibraryActivity:
+    """Books added to the household library, and books this member has read."""
     copies = library["copies"]
+    reading = library.get("reading", {}).get(user, {})
     dated = [stamp for book in copies.values() if (stamp := book.get("added_on"))]
-    histories = [record["dates"] for key, record in library.get("reading", {}).items() if key in copies]
+    histories = [record["dates"] for key, record in reading.items() if key in copies]
     # Finished without a date means the finish date is unknown: counted as read, left out of the monthly chart.
     read = sum(
         bool(record["dates"]) or record["status"] == "finished"
-        for key, record in library.get("reading", {}).items() if key in copies
+        for key, record in reading.items() if key in copies
     )
     added = Counter(stamp[:7] for stamp in dated)
     finished = Counter(stamp[:7] for read_dates in histories for stamp in read_dates)

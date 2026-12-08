@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Statistics · Bookeeper{% endblock %}
 {% block content %}
-<h1>Household statistics</h1>
+<h1>Statistics</h1>
+<p class="muted">Library figures are for the whole household; reading figures are yours.</p>
 <div class="cards">
-    <section class="card"><h2>Reads finished in {{ year }}</h2><p class="metric">{{ activity.finished_this_year }}</p><p>Includes rereads</p></section>
-    <section class="card"><h2>Copies read</h2><p class="metric">{{ activity.copies_read }}</p></section>
+    <section class="card"><h2>Your reads finished in {{ year }}</h2><p class="metric">{{ activity.finished_this_year }}</p><p>Includes rereads</p></section>
+    <section class="card"><h2>Copies you have read</h2><p class="metric">{{ activity.copies_read }}</p></section>
     <section class="card"><h2>Library copies</h2><p class="metric">{{ activity.copies }}</p></section>
 </div>
 <section class="card stats-activity" aria-labelledby="stats-activity">
@@ -13,7 +14,7 @@
 </section>
 <div class="cards">
     <section class="card" aria-labelledby="stats-status">
-        <h2 id="stats-status">Current reading status</h2>
+        <h2 id="stats-status">Your reading status</h2>
         <div class="stats-breakdown">
             {% set total = activity.copies or 1 %}
             {% set unread = 100 * counts.unread / total %}
@@ -36,7 +37,7 @@
             <ul class="stats-genres">
                 {% for name, count in genres %}
                     <li>
-                        <span>{{ name }}</span><strong>{{ count }}</strong>
+                        <a href="{{ url_for('household.sorting', genre=name) }}">{{ name }}</a><strong>{{ count }}</strong>
                         <div class="genre-track" aria-hidden="true"><span style="width: {{ (100 * count / genres[0][1])|round(2) }}%"></span></div>
                     </li>
                 {% endfor %}

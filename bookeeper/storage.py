@@ -4,11 +4,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Generic, Literal, NotRequired, TypedDict, TypeVar
 
 from filelock import FileLock
 
 
+T = TypeVar("T")
 UnitKind = Literal["cabinet", "shelf", "box", "pile"]
 
 
@@ -77,18 +78,16 @@ class Loan(TypedDict):
 
 
 class LibraryRequired(TypedDict):
-    session_key: str
-    users: dict[str, str]
     copies: dict[str, BookCopy]
     storages: dict[str, Storage]
     units: dict[str, Unit]
 
 
 class Library(LibraryRequired, total=False):
-    sessions: dict[str, str]
     slot_capacity: int
     last_move: LastMove
-    reading: dict[str, Reading]
+    # Reading history is personal: username -> copy id -> record.
+    reading: dict[str, dict[str, Reading]]
     loans: dict[str, Loan]
     wishlists: dict[str, dict[str, BookCopy]]
     notes: dict[str, dict[str, str]]
@@ -108,39 +107,64 @@ def upgrade(library: Library) -> Library:
     return library
 
 
-class Store:
+def write_json(path: Path, data: object) -> None:
+    """Replace a JSON file atomically so a crash never leaves it half-written."""
+    pending = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            pending = Path(file.name)
+            json.dump(data, file, indent=2, ensure_ascii=False)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        pending.replace(path)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
+class JsonFile(Generic[T]):
+    """A JSON document guarded by a file lock; edits are written atomically when the block ends without error."""
+
+    name = ""
+
     def __init__(self, directory: Path):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path = directory / "library.json"
-        self.lock = FileLock(directory / "library.lock", timeout=10)
+        self.path = directory / f"{self.name}.json"
+        self.lock = FileLock(directory / f"{self.name}.lock", timeout=10)
 
-    def _read(self) -> Library:
+    def empty(self) -> T:
+        raise NotImplementedError
+
+    def upgrade(self, data: T) -> T:
+        return data
+
+    def _read(self) -> T:
         try:
             with self.path.open(encoding="utf-8") as file:
-                return upgrade(json.load(file))
+                return self.upgrade(json.load(file))
         except FileNotFoundError:
-            return {"session_key": "", "users": {}, "copies": {}, "storages": {}, "units": {}}
+            return self.empty()
 
-    def read(self) -> Library:
+    def read(self) -> T:
         with self.lock:
             return self._read()
 
     @contextmanager
-    def edit(self) -> Iterator[Library]:
+    def edit(self) -> Iterator[T]:
         with self.lock:
-            library = self._read()
-            yield library
-            pending = None
-            try:
-                with NamedTemporaryFile(
-                    mode="w", encoding="utf-8", dir=self.path.parent, delete=False
-                ) as file:
-                    pending = Path(file.name)
-                    json.dump(library, file, indent=2, ensure_ascii=False)
-                    file.write("\n")
-                    file.flush()
-                    os.fsync(file.fileno())
-                pending.replace(self.path)
-            finally:
-                if pending is not None:
-                    pending.unlink(missing_ok=True)
+            data = self._read()
+            yield data
+            write_json(self.path, data)
+
+
+class Store(JsonFile[Library]):
+    """One household's library: books, places, loans and each member's personal lists."""
+
+    name = "library"
+
+    def empty(self) -> Library:
+        return {"copies": {}, "storages": {}, "units": {}}
+
+    def upgrade(self, data: Library) -> Library:
+        return upgrade(data)

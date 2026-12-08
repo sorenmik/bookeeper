@@ -86,7 +86,7 @@
 </section>
 {% if editing %}
 <form class="card fields narrow" method="post" action="{{ url_for('household.record_reading', copy_id=book.id) }}">
-    <h2>Shared reading history</h2>
+    <h2>My reading history</h2>
     <input type="hidden" name="csrf" value="{{ session.csrf }}">
     <label>Status <select name="status">
         {% for status in reading_statuses %}<option value="{{ status }}"{% if status == reading.status %} selected{% endif %}>{{ status|capitalize }}</option>{% endfor %}

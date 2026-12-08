@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import re
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 from flask import Blueprint, Flask, Response, abort, flash, g, redirect, render_template, request, send_file, url_for
 
+from .accounts import NAME
 from .catalog import positive_number
 from .places import MAX_SIDE, UNIT_KINDS, fit_size, parse_slot, slot_label
 from .storage import Library, Store
@@ -22,7 +24,11 @@ CATALOG_FIELDS = (
 )
 
 
-def validate_backup(data: bytes) -> dict:
+def validate_backup(data: bytes, restoring_user: str) -> dict:
+    """Check a snapshot and return it in the current format.
+
+    Snapshots before version 3 kept one shared reading history; it is given to the member restoring it.
+    """
     def need(condition: bool) -> None:
         if not condition:
             raise ValueError("The file is not a valid Bookeeper shared-library snapshot.")
@@ -41,18 +47,27 @@ def validate_backup(data: bytes) -> dict:
     if len(data) > MAX_BACKUP:
         raise ValueError("The snapshot is larger than 16 MiB.")
     payload = json.loads(data)
-    if not isinstance(payload, dict) or type(payload.get("version")) is not int or payload["version"] not in (1, 2):
+    if not isinstance(payload, dict) or type(payload.get("version")) is not int or payload["version"] not in (1, 2, 3):
         raise ValueError("Unsupported backup version.")
     legacy = payload["version"] == 1
     need(set(payload) == {"version", "copies", "locations" if legacy else "storages", *(() if legacy else ("units",)), "reading", "loans"})
-    copies, reading, loans = (records(key) for key in ("copies", "reading", "loans"))
+    copies, loans = (records(key) for key in ("copies", "loans"))
+    if payload["version"] == 3:
+        need(isinstance(payload["reading"], dict) and all(
+            isinstance(name, str) and NAME.fullmatch(name) and isinstance(history, dict)
+            for name, history in payload["reading"].items()
+        ))
+        readers = payload["reading"]
+    else:
+        readers = {restoring_user: records("reading")}
     if legacy:
         # Room/bookcase/shelf floor plans are no longer supported; books come back unplaced.
         records("locations")
-        payload = {"version": 2, "storages": {}, "units": {}, "copies": {
+        payload = {"storages": {}, "units": {}, "copies": {
             key: {**book, "location_id": ""} if isinstance(book, dict) else book for key, book in copies.items()
-        }, "reading": reading, "loans": loans}
+        }, "loans": loans}
         copies = payload["copies"]
+    payload = {**payload, "version": 3, "reading": readers}
     storages, units = records("storages"), records("units")
     for key, item in storages.items():
         need(set(item) == {"id", "name"} and strings(item, "id", "name") and item["id"] == key and bool(item["name"].strip()))
@@ -84,8 +99,8 @@ def validate_backup(data: bytes) -> dict:
             need(strings(book, "added_on"))
             iso_date(book["added_on"])
         need(not book["location_id"] or parse_slot(book["location_id"], units) is not None)
-    for key, item in reading.items():
-        need(set(item) in ({"status", "dates"}, {"status", "dates", "status_since"}))
+    for key, item in (entry for history in readers.values() for entry in history.items()):
+        need(isinstance(item, dict) and set(item) in ({"status", "dates"}, {"status", "dates", "status_since"}))
         need(key in copies and item.get("status") in READING_STATUSES and isinstance(item.get("dates"), list))
         need(all(isinstance(value, str) and bool(iso_date(value)) for value in item["dates"]))
         if "status_since" in item:
@@ -113,7 +128,7 @@ def validate_backup(data: bytes) -> dict:
 
 def snapshot_bytes(library: Library) -> bytes:
     return json.dumps({
-        "version": 2, "copies": library["copies"], "storages": library["storages"], "units": library["units"],
+        "version": 3, "copies": library["copies"], "storages": library["storages"], "units": library["units"],
         "reading": library.get("reading", {}), "loans": library.get("loans", {}),
     }, ensure_ascii=False, indent=2).encode("utf-8")
 
@@ -122,16 +137,18 @@ def csv_cell(value: str) -> str:
     return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")) else value
 
 
-def register_backups(app: Flask, store: Store) -> None:
+def register_backups(app: Flask, store: Store, members: Callable[[], Iterable[str]]) -> None:
     pages = Blueprint("backups", __name__, url_prefix="/backup")
-    directory = store.path.parent / "snapshots"
 
     @pages.before_request
-    def owner_only() -> None:
-        if not g.owner:
-            abort(403, "Only the first household account can manage library backups.")
+    def admin_only() -> None:
+        if not g.admin:
+            abort(403, "Only household admins can manage library backups.")
+        # Each household keeps its snapshots in its own folder.
+        g.snapshots = store.path.parent / "snapshots"
 
     def save_snapshot(library: Library) -> str:
+        directory = g.snapshots
         data = snapshot_bytes(library)
         if len(data) > MAX_BACKUP:
             abort(409, "The shared library is too large for a 16 MiB snapshot.")
@@ -150,6 +167,7 @@ def register_backups(app: Flask, store: Store) -> None:
 
     @pages.get("")
     def index() -> str:
+        directory = g.snapshots
         snapshots = sorted((path.name for path in directory.glob("*.json") if SNAPSHOT.fullmatch(path.name)), reverse=True)
         return render_template("backup.html", snapshots=snapshots)
 
@@ -161,6 +179,7 @@ def register_backups(app: Flask, store: Store) -> None:
 
     @pages.get("/snapshot/<name>")
     def download(name: str) -> Response:
+        directory = g.snapshots
         if not SNAPSHOT.fullmatch(name) or not (directory / name).is_file():
             abort(404)
         response = send_file(directory / name, mimetype="application/json", as_attachment=True, max_age=0)
@@ -171,6 +190,7 @@ def register_backups(app: Flask, store: Store) -> None:
     def restore() -> Response:
         if request.form.get("confirm") != "yes":
             abort(400, "Confirm that you want to replace the current shared library.")
+        directory = g.snapshots
         upload = request.files.get("snapshot")
         name = request.form.get("saved", "")
         if upload and not name:
@@ -181,7 +201,7 @@ def register_backups(app: Flask, store: Store) -> None:
         else:
             abort(400, "Choose one saved snapshot or upload one snapshot file.")
         try:
-            restored = validate_backup(data)
+            restored = validate_backup(data, g.user)
         except (ValueError, RecursionError) as exc:
             abort(400, f"Could not restore the snapshot: {exc}")
         with store.edit() as library:
@@ -190,7 +210,9 @@ def register_backups(app: Flask, store: Store) -> None:
             library["storages"] = restored["storages"]
             library["units"] = restored["units"]
             library.pop("last_move", None)
-            library["reading"] = restored["reading"]
+            current = set(members())
+            # Reading history of people who are no longer in the household is left out.
+            library["reading"] = {name: history for name, history in restored["reading"].items() if name in current}
             library["loans"] = restored["loans"]
         flash("Shared library restored. A snapshot of the previous catalog was saved.", "success")
         return redirect(url_for("backups.index"))

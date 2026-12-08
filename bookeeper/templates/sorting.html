@@ -11,6 +11,10 @@
         <option value="">None</option>
         {% for field in allowed %}<option value="{{ field }}"{% if field == order[1] %} selected{% endif %}>{{ field|capitalize }}</option>{% endfor %}
     </select></label>
+    <label>Genre <select name="genre">
+        <option value="">All genres</option>
+        {% for key, label in genres %}<option value="{{ label }}"{% if key == genre %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
     <button type="submit">Show suggestions</button>
 </form>
 <ol class="sort-list">
