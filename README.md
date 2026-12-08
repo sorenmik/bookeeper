@@ -94,7 +94,8 @@ because signing in only asks for a username.
 Within a household there are two roles:
 
 - **User**: adds, edits, moves and removes books, and uses every library page.
-- **Admin**: everything a user can do, plus **Settings**: add and remove
+  **Settings** holds the theme selector and **Sign out**.
+- **Admin**: everything a user can do, plus household sections in **Settings**: add and remove
   members, change roles and passwords, rename the household, set slot
   fullness, and make or restore backups. A household always keeps at least
   one admin.

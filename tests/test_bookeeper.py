@@ -869,10 +869,15 @@ class HouseholdTests(unittest.TestCase):
 
     def test_roles_and_member_management(self):
         anna, bert = self.sign_in("anna"), self.sign_in("bert")
-        self.assertIn(b"/settings", anna.get("/").data)
-        self.assertNotIn(b"/settings", bert.get("/").data)
-        for path in ("/settings", "/backup"):
-            self.assertEqual(bert.get(path).status_code, 403)
+        self.assertIn(b"/settings", bert.get("/").data)
+        own = bert.get("/settings").data
+        self.assertIn(b"Sign out", own)
+        self.assertIn(b'id="theme"', own)
+        self.assertNotIn(b"Members", own)
+        self.assertNotIn(b"anna", own)
+        self.assertIn(b"Members", anna.get("/settings").data)
+        self.assertEqual(bert.get("/backup").status_code, 403)
+        self.assertEqual(self.submit(bert, "/settings/capacity", capacity="5").status_code, 403)
         self.assertEqual(self.submit(bert, "/settings/users", username="eve", password=PASSWORD).status_code, 403)
         self.assertEqual(self.submit(bert, "/copies/new", title="Users manage books").status_code, 302)
 
@@ -880,14 +885,14 @@ class HouseholdTests(unittest.TestCase):
         self.assertEqual(self.submit(anna, "/settings/users", username="sam", password=PASSWORD).status_code, 409)
         self.assertEqual(self.submit(anna, "/settings/users", username="Carl", password=PASSWORD).status_code, 302)
         carl = self.sign_in("carl")
-        self.assertEqual(carl.get("/settings").status_code, 403)
+        self.assertNotIn(b"Members", carl.get("/settings").data)
         self.assertEqual(self.submit(anna, "/settings/capacity", capacity="12").status_code, 302)
         self.assertEqual(household_store(self.directory).read()["slot_capacity"], 12)
 
         self.assertEqual(self.submit(anna, "/settings/users/anna/role", role="user").status_code, 409)
         self.assertEqual(self.submit(anna, "/settings/users/anna/remove", confirm="yes").status_code, 409)
         self.assertEqual(self.submit(anna, "/settings/users/bert/role", role="admin").status_code, 302)
-        self.assertEqual(bert.get("/settings").status_code, 200)
+        self.assertIn(b"Members", bert.get("/settings").data)
 
         copy_id = next(iter(household_store(self.directory).read()["copies"]))
         self.submit(carl, "/wishlist", title="Carl wish")

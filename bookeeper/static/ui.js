@@ -1,17 +1,19 @@
 "use strict";
 
-const theme = document.querySelector("#theme");
 if (!document.documentElement.dataset.theme) document.documentElement.dataset.theme = "simple";
-theme.addEventListener("change", () => {
-    document.documentElement.dataset.theme = theme.value;
-    try {
-        localStorage.setItem("bookeeper-theme", theme.value);
-    } catch {
-        // The selected theme still applies on this page.
-    }
-    // Keep showing the "Theme" placeholder while the menu is closed.
-    theme.value = "";
-});
+// The theme selector is on the Settings page only.
+const theme = document.querySelector("#theme");
+if (theme) {
+    theme.value = document.documentElement.dataset.theme;
+    theme.addEventListener("change", () => {
+        document.documentElement.dataset.theme = theme.value;
+        try {
+            localStorage.setItem("bookeeper-theme", theme.value);
+        } catch {
+            // The selected theme still applies on this page.
+        }
+    });
+}
 
 // Choosing a unit colour switches off "use the theme's colour".
 document.querySelector("input[name=color]")?.addEventListener("input", (event) => {

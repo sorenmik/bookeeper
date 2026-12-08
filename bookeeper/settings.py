@@ -16,7 +16,8 @@ def register_settings(app: Flask, store: Store, accounts: AccountStore) -> None:
 
     @pages.before_request
     def admin_only() -> None:
-        if not g.admin:
+        # Everyone has the page for their own account; the household sections are for admins.
+        if request.endpoint != "settings.index" and not g.admin:
             abort(403, "Only household admins can change settings.")
 
     def done(message: str) -> Response:
@@ -38,6 +39,8 @@ def register_settings(app: Flask, store: Store, accounts: AccountStore) -> None:
 
     @pages.get("")
     def index() -> str:
+        if not g.admin:
+            return render_template("settings.html")
         data = accounts.read()
         return render_template(
             "settings.html",

@@ -3,9 +3,24 @@
 {% block title %}Settings · Bookeeper{% endblock %}
 {% block content %}
 <h1>Settings</h1>
-<p class="muted">Household: {{ g.household_name }}. Only admins see this page.</p>
 
 <div class="settings-stack">
+<section class="card">
+    <h2>Account</h2>
+    <p>Signed in as <strong>{{ g.user }}</strong> in {{ g.household_name }}{% if g.admin %} (admin){% endif %}.</p>
+    <div class="inline-form">
+        <label>Theme <select id="theme" class="theme-control" autocomplete="off">
+            {% for value, label in (('simple', 'Simple'), ('burnley', 'Burnley, 1657'), ('future', 'Future'), ('orchard', 'Summer evening'), ('pixel', 'Pirate tavern')) %}
+                <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+        </select></label>
+        <form action="{{ url_for('logout') }}" method="post">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <button type="submit">{{ icon('logout') }} Sign out</button>
+        </form>
+    </div>
+</section>
+{% if g.admin %}
 <section class="card">
     <h2>Members</h2>
     <ul class="compact-list member-list" aria-label="Household members">
@@ -37,10 +52,8 @@
         {% endfor %}
     </ul>
     <p class="muted">Setting a password signs that member out on every device. Removing a member also deletes their wishlist, notes and reading history.</p>
-</section>
-
-<form class="card" method="post" action="{{ url_for('settings.add_user') }}">
-    <h2>Add a member</h2>
+    <form class="add-member" method="post" action="{{ url_for('settings.add_user') }}">
+    <h3>Add a member</h3>
     <input type="hidden" name="csrf" value="{{ session.csrf }}">
     <div class="inline-form">
         <input name="username" required maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}" autocomplete="off"
@@ -54,7 +67,8 @@
         <button class="primary" type="submit">Add member</button>
     </div>
     <p class="muted">Admins can change settings, manage members and restore backups. Everyone can manage the books.</p>
-</form>
+    </form>
+</section>
 
 <div class="cards">
     <section class="card">
@@ -77,5 +91,6 @@
         <a class="button" href="{{ url_for('backups.index') }}">{{ icon('backup') }} Open backups</a>
     </section>
 </div>
+{% endif %}
 </div>
 {% endblock %}

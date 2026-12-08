@@ -200,6 +200,8 @@ summary { cursor: pointer; }
 .sort-form { align-items: end; }
 .sort-list span { display: block; }
 .settings-stack { display: grid; gap: .75rem; }
+.add-member { margin-block-start: 1rem; padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+.add-member h3 { margin-block: 0 .6rem; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 .card > .inline-form + .inline-form { margin-block-start: .6rem; }
 .inline-form > label:not(.check) { display: flex; align-items: center; gap: .5rem; }
