@@ -37,7 +37,7 @@
             <ul class="stats-genres">
                 {% for name, count in genres %}
                     <li>
-                        <span>{{ name }}</span><strong>{{ count }}</strong>
+                        <a href="{{ url_for('household.sorting', genre=name) }}">{{ name }}</a><strong>{{ count }}</strong>
                         <div class="genre-track" aria-hidden="true"><span style="width: {{ (100 * count / genres[0][1])|round(2) }}%"></span></div>
                     </li>
                 {% endfor %}

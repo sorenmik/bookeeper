@@ -38,6 +38,15 @@ def currently_reading(library: Library, user: str) -> list[BookCopy]:
     return [book for _since, book in sorted(records, key=lambda item: item[0], reverse=True)]
 
 
+def book_genres(book: BookCopy) -> dict[str, str]:
+    """A copy's comma-separated genres, keyed by their folded form so case and spacing don't matter."""
+    genres = {}
+    for label in book.get("genre", "").split(","):
+        if name := fold(label):
+            genres.setdefault(name, label.strip())
+    return genres
+
+
 def iso_date(value: str) -> str:
     parsed = date.fromisoformat(value)
     if parsed.isoformat() != value:
@@ -239,10 +248,7 @@ def register_workflows(app: Flask, store: Store) -> None:
         genre_labels: dict[str, str] = {}
         for key, book in library["copies"].items():
             counts[reading_for(library, g.user, key)["status"]] += 1
-            subjects = {}
-            for label in book.get("genre", "").split(","):
-                if name := fold(label):
-                    subjects[name] = label.strip()
+            subjects = book_genres(book)
             for name, label in subjects.items():
                 genre_labels.setdefault(name, label)
             genres.update(subjects.keys())
@@ -262,12 +268,18 @@ def register_workflows(app: Flask, store: Store) -> None:
             value = copy.get(field, "")
             return author_sort_key(value) if field == "author" else fold(value)
 
+        genre_labels: dict[str, str] = {}
+        for book in library["copies"].values():
+            for name, label in book_genres(book).items():
+                genre_labels.setdefault(name, label)
+        genre = fold(request.args.get("genre", ""))
         copies = sorted(
-            library["copies"].values(),
+            (copy for copy in library["copies"].values() if not genre or genre in book_genres(copy)),
             key=lambda copy: tuple((not value, value) for value in (sort_value(copy, field) for field in order)),
         )
         return render_template(
             "sorting.html", order=order, allowed=allowed, copies=copies, labels=slot_labels(library),
+            genre=genre, genres=sorted(genre_labels.items()),
         )
 
     def public_url() -> str:

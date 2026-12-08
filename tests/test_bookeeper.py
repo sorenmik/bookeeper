@@ -670,6 +670,16 @@ class WorkflowTests(unittest.TestCase):
         positions = [page.index(title) for title in ("Kvinden i buret", "Emma", "Bleak House", "Ulysses", "River Atlas")]
         self.assertEqual(positions, sorted(positions))
 
+    def test_stats_genres_link_to_sorting_filtered_by_genre(self):
+        self.assertEqual(self.submit(self.owner, "/copies/new", title="Map Book", genre="Travel, Maps").status_code, 302)
+        self.assertEqual(self.submit(self.owner, "/copies/new", title="Crime Book", genre="Crime").status_code, 302)
+        self.assertIn(b'href="/sorting?genre=Maps">Maps</a>', self.owner.get("/stats").data)
+        page = self.owner.get("/sorting?genre=maps").data
+        self.assertIn(b"Map Book", page)
+        self.assertNotIn(b"Crime Book", page)
+        self.assertIn(b'<option value="Maps" selected>', page)
+        self.assertIn(b"Crime Book", self.owner.get("/sorting?genre=").data)
+
 
 class QuoteTests(unittest.TestCase):
     WIKITEXT = (

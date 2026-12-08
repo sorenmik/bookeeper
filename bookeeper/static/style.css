@@ -1171,6 +1171,8 @@ summary { cursor: pointer; }
 }
 :root[data-theme="pixel"] .main-nav { flex-wrap: wrap; overflow: visible; gap: 4px 6px; }
 :root[data-theme="pixel"] .nav-panel { flex: 1 1 0; min-width: 0; flex-wrap: wrap; gap: 4px 6px; }
+/* The collapsed menu opens below the brand on its own full-width row, as in the other themes. */
+@media (max-width: 76rem) { :root[data-theme="pixel"] .nav-panel { flex-basis: 100%; flex-wrap: nowrap; } }
 :root[data-theme="pixel"] .theme-control { width: auto; }
 :root[data-theme="pixel"] .brand { color: #ffb347; text-shadow: 3px 3px 0 #000; }
 :root[data-theme="pixel"] .brand img { image-rendering: pixelated; }
