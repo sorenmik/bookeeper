@@ -19,15 +19,20 @@ READING_STATUSES = ("unread", "reading", "finished", "abandoned")
 WISH_TEXT_FIELDS = {"summary": 5000, "genre": 80, "format": 80, "publisher": 250, "publication_date": 80, "language": 80}
 
 
-def reading_for(library: Library, copy_id: str) -> Reading:
-    return library.get("reading", {}).get(copy_id, {"status": "unread", "dates": []})
+def user_reading(library: Library, user: str) -> dict[str, Reading]:
+    """One member's reading history; every member keeps their own."""
+    return library.get("reading", {}).get(user, {})
 
 
-def currently_reading(library: Library) -> list[BookCopy]:
-    """Copies marked Reading, most recently started first; copies without a start time come last."""
+def reading_for(library: Library, user: str, copy_id: str) -> Reading:
+    return user_reading(library, user).get(copy_id, {"status": "unread", "dates": []})
+
+
+def currently_reading(library: Library, user: str) -> list[BookCopy]:
+    """Copies the member marked Reading, most recently started first; copies without a start time come last."""
     records = [
         (record.get("status_since", ""), library["copies"][key])
-        for key, record in library.get("reading", {}).items()
+        for key, record in user_reading(library, user).items()
         if record["status"] == "reading" and key in library["copies"]
     ]
     return [book for _since, book in sorted(records, key=lambda item: item[0], reverse=True)]
@@ -59,14 +64,14 @@ def register_workflows(app: Flask, store: Store) -> None:
         with store.edit() as library:
             if copy_id not in library["copies"]:
                 abort(404)
-            record = reading_for(library, copy_id)
+            record = reading_for(library, g.user, copy_id)
             if record["status"] != status:
                 record["status_since"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             record["status"] = status
             if finished:
                 record["dates"].append(finished)
                 record["dates"].sort(reverse=True)
-            library.setdefault("reading", {})[copy_id] = record
+            library.setdefault("reading", {}).setdefault(g.user, {})[copy_id] = record
         flash("Reading history updated.", "success")
         return redirect(url_for("edit_copy", copy_id=copy_id))
 
@@ -233,7 +238,7 @@ def register_workflows(app: Flask, store: Store) -> None:
         genres: Counter[str] = Counter()
         genre_labels: dict[str, str] = {}
         for key, book in library["copies"].items():
-            counts[reading_for(library, key)["status"]] += 1
+            counts[reading_for(library, g.user, key)["status"]] += 1
             subjects = {}
             for label in book.get("genre", "").split(","):
                 if name := fold(label):
@@ -242,7 +247,7 @@ def register_workflows(app: Flask, store: Store) -> None:
                 genre_labels.setdefault(name, label)
             genres.update(subjects.keys())
         return render_template(
-            "stats.html", counts=counts, activity=activity(library, today), year=today.year,
+            "stats.html", counts=counts, activity=activity(library, g.user, today), year=today.year,
             genres=[(genre_labels[name], count) for name, count in genres.most_common(6)],
         )
 

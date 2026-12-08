@@ -22,13 +22,13 @@
                         ('catalog', 'catalog', 'Catalog'), ('locations', 'location', 'Locations'),
                         ('household.wishlist', 'wishlist', 'Wishlist'), ('household.loans', 'loans', 'Loans'),
                         ('household.stats', 'stats', 'Stats'), ('household.sorting', 'sorting', 'Sorting'),
-                        ('todo.index', 'todo', 'TODO'), ('backups.index', 'backup', 'Backup')
-                    ) if endpoint != 'backups.index' or g.owner %}
+                        ('todo.index', 'todo', 'TODO'), ('settings.index', 'settings', 'Settings')
+                    ) if endpoint != 'settings.index' or g.admin %}
                         <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ icon(symbol) }} {{ label }}</a>
                     {% endfor %}
                     <form class="account" action="{{ url_for('logout') }}" method="post">
                         <input type="hidden" name="csrf" value="{{ session.csrf }}">
-                        <button type="submit" aria-label="Sign out ({{ g.user }})" title="Signed in as {{ g.user }}">{{ icon('logout') }} Sign out</button>
+                        <button type="submit" aria-label="Sign out ({{ g.user }})" title="Signed in as {{ g.user }} · {{ g.household_name }}">{{ icon('logout') }} Sign out</button>
                     </form>
                 {% endif %}
                 <select id="theme" class="theme-control" aria-label="Theme" autocomplete="off"><option value="" hidden selected>Theme</option><option value="simple">Simple</option><option value="burnley">Burnley, 1657</option><option value="future">Future</option><option value="orchard">Summer evening</option><option value="pixel">Pirate tavern</option></select>

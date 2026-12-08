@@ -2,7 +2,8 @@
 
 Bookeeper is a private home library catalog. Household members use separate
 sign-ins and share the same collection. Each physical copy can have its own
-location, even if several copies share an ISBN.
+location, even if several copies share an ISBN. One installation can serve
+several households; they share nothing with each other.
 
 ## Run locally on Linux
 
@@ -30,13 +31,16 @@ or `package-lock.json` has changed since the last install.
 Starting on all interfaces makes Bookeeper accessible to other devices on your
 LAN; only use it on a trusted network.
 
-To add another household member, run:
+The first account becomes the admin of the default household, `home`. Open
+<http://127.0.0.1:5000> and sign in. Admins add further members under
+**Settings**, or from the host computer:
 
 ```bash
 .venv/bin/python -m flask --app bookeeper add-user alice
 ```
 
-Replace `alice` with the username. Open <http://127.0.0.1:5000> and sign in.
+Replace `alice` with the username. See [Households and roles](#households-and-roles)
+for running several households.
 To run Flask in the foreground instead, use:
 
 ```bash
@@ -80,25 +84,68 @@ The front page shows the books you are reading now, most recently started
 first. A book can be marked **Finished** without a finish date if you don't
 remember it; it then counts as read but is left out of the monthly chart.
 
+### Households and roles
+
+Each household has its own catalog, locations, loans, backups and TODO list,
+stored in its own folder. Members of one household cannot see or reach
+anything from another. Usernames are unique across the whole installation,
+because signing in only asks for a username.
+
+Within a household there are two roles:
+
+- **User**: adds, edits, moves and removes books, and uses every library page.
+- **Admin**: everything a user can do, plus **Settings**: add and remove
+  members, change roles and passwords, rename the household, set slot
+  fullness, and make or restore backups. A household always keeps at least
+  one admin.
+
+Wishlists, personal notes and reading history (status, finish dates, the
+**Reading now** list and the stats) belong to each member. Removing a member
+deletes their wishlist, notes and reading history.
+
+Households are created and removed from the host computer only:
+
+```bash
+.venv/bin/python -m flask --app bookeeper add-household smiths sam --name "The Smiths"
+.venv/bin/python -m flask --app bookeeper add-user dora --household smiths [--admin]
+.venv/bin/python -m flask --app bookeeper list-households
+.venv/bin/python -m flask --app bookeeper set-role dora admin
+.venv/bin/python -m flask --app bookeeper set-password dora
+.venv/bin/python -m flask --app bookeeper remove-user dora
+.venv/bin/python -m flask --app bookeeper remove-household smiths
+```
+
+`add-user` needs `--household` once there is more than one household.
+`remove-household` deletes the household's sign-ins and moves its folder to
+`removed-households/` in the data folder rather than deleting it.
+
 ### TODO list
 
-**TODO** is a shared list where anyone in the household can suggest feature
+**TODO** is a list where anyone in the household can suggest feature
 ideas. Remove an idea once it is done or dropped.
 
 The **Version** label in the footer links to the GitHub repository.
 
 ## Backing up and testing
 
-In **Backup**, the first account can save, download, or restore a shared
-snapshot and export a CSV catalog. A restore saves the outgoing catalog before
-replacing it. The shared snapshot excludes credentials, personal notes, and
-private wishlists. For migration to a new instance, create its first account
-before restoring a snapshot.
+In **Settings → Backup**, household admins can save, download, or restore a
+snapshot of their household's library and export a CSV catalog. A restore
+saves the outgoing catalog before replacing it. Snapshots include every
+member's reading history but exclude credentials, personal notes, and private
+wishlists. Reading history from snapshots made before per-member reading goes
+to the admin who restores it. For migration to a new instance, create its
+first account before restoring a snapshot.
 
-Library data defaults to `instance/library.json`. Set `BOOKEEPER_DATA_DIR`
-to use another local folder, accessible only to the account running the app.
-The JSON file contains password hashes and the session signing key; keep it
-private. If you need to migrate the entire installation (including accounts
+Data defaults to the `instance` folder. Set `BOOKEEPER_DATA_DIR` to use
+another local folder, accessible only to the account running the app.
+`accounts.json` holds households, sign-ins, password hashes and the session
+signing key; keep it private. Each household's library is in
+`households/<name>/library.json`, with its snapshots next to it.
+
+An older single `library.json` is converted automatically on first start: it
+becomes the `home` household, the first account becomes its admin and keeps
+the previously shared reading history, and the original file is kept as
+`library.json.migrated`. If you need to migrate the entire installation (including accounts
 and private data), stop Bookeeper and transfer the complete data directory
 securely outside the web interface.
 
@@ -107,8 +154,8 @@ and create its own test sign-in:
 
 ```bash
 export BOOKEEPER_DATA_DIR="$PWD/instance/demo"
-.venv/bin/python -m flask --app bookeeper seed-demo
 .venv/bin/python -m flask --app bookeeper create-first-user
+.venv/bin/python -m flask --app bookeeper seed-demo
 .venv/bin/python -m flask --app bookeeper run --port 5001
 ```
 

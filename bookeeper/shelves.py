@@ -123,14 +123,6 @@ def register_shelves(app: Flask, store: Store) -> None:
             single_slot=SINGLE_SLOT,
         )
 
-    @app.post("/locations/capacity")
-    def set_capacity() -> Response:
-        value = whole(request.form.get("capacity", ""), 1, 9999, "Capacity")
-        with store.edit() as library:
-            library["slot_capacity"] = value
-        flash("Slots now look full at {} books.".format(value), "success")
-        return redirect(url_for("locations"))
-
     @app.post("/storages")
     def add_storage() -> Response:
         name = clean_name(request.form.get("name", ""), "Storage")

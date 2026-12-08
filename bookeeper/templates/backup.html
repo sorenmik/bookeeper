@@ -2,7 +2,8 @@
 {% block title %}Backup · Bookeeper{% endblock %}
 {% block content %}
 <h1>Library backups</h1>
-<p>Snapshots include books, locations, reading history, and loans. They do not include sign-ins, private wishlists, or personal notes.</p>
+<p><a href="{{ url_for('settings.index') }}">← Settings</a></p>
+<p>Snapshots include this household's books, locations, loans, and every member's reading history. They do not include sign-ins, private wishlists, or personal notes.</p>
 <div class="actions">
     <form action="{{ url_for('backups.snapshot') }}" method="post">
         <input type="hidden" name="csrf" value="{{ session.csrf }}">

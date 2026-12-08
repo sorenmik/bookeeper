@@ -1,6 +1,5 @@
 import ipaddress
 import os
-import re
 import secrets
 from datetime import date, datetime, timedelta, timezone
 from math import ceil
@@ -27,16 +26,20 @@ from .catalog import (
 )
 from .places import UNPLACED, filter_options, mini_map, parse_slot, slot_label, slot_labels, slot_options, valid_filter
 from .shelves import register_shelves
-from .workflows import READING_STATUSES, currently_reading, reading_for, register_workflows
+from .workflows import READING_STATUSES, currently_reading, reading_for, register_workflows, user_reading
 from .backup import MAX_BACKUP, register_backups
 from .todo import register_todo
+from .settings import register_settings
+from .accounts import (
+    DEFAULT_HOUSEHOLD, ROLES, AccountError, AccountStore, CurrentStore, Households, add_account, check_password,
+    forget_member, members, migrate_single_library, remove_account, set_password_hash, set_role, valid_name,
+)
 from .dashboard import activity
 from .quotes import needs_refresh, quote_for_display, refresh_quote
 from .version import build_version
-from .storage import BookCopy, Store
+from .storage import BookCopy
 from .throttle import Throttle
 
-MIN_PASSWORD = 12
 LOGIN_LIMIT = 10
 LOGIN_WINDOW = 15 * 60
 CONTENT_SECURITY_POLICY = "; ".join((
@@ -63,11 +66,6 @@ OCR_ASSETS = {
 }
 
 
-def check_password(password: str) -> None:
-    if len(password) < MIN_PASSWORD:
-        raise click.ClickException(f"Use a password of at least {MIN_PASSWORD} characters.")
-
-
 def create_app(config: dict[str, object] | None = None) -> Flask:
     app = Flask(__name__)
     secure = os.environ.get("BOOKEEPER_SECURE_COOKIES") == "1"
@@ -84,14 +82,18 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
     )
     if config is not None:
         app.config.update(config)
-    store = Store(Path(app.config["DATA_DIR"]).resolve())
+    data_dir = Path(app.config["DATA_DIR"]).resolve()
+    accounts = AccountStore(data_dir)
+    households = Households(data_dir)
+    migrate_single_library(data_dir, accounts, households)
+    store = CurrentStore(households)
     if not app.secret_key:
-        key = store.read()["session_key"]
+        key = accounts.read()["session_key"]
         if not key:
-            with store.edit() as library:
-                if not library["session_key"]:
-                    library["session_key"] = secrets.token_hex(32)
-                key = library["session_key"]
+            with accounts.edit() as data:
+                if not data["session_key"]:
+                    data["session_key"] = secrets.token_hex(32)
+                key = data["session_key"]
         app.secret_key = key
 
     fallback_hash = generate_password_hash(secrets.token_hex(24))
@@ -109,10 +111,11 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
     def start_quote_refresh(today: date) -> None:
         if not quote_lookup.acquire(blocking=False):
             return
+        household_store = store.current()
 
         def work() -> None:
             try:
-                refresh_quote(store, today)
+                refresh_quote(household_store, today)
             except Exception:
                 app.logger.exception("Quote of the day lookup failed")
             finally:
@@ -120,60 +123,153 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
 
         Thread(target=work, daemon=True).start()
 
-    existing_accounts = "An account already exists. Use add-user to create another household sign-in."
+    def cli_errors(action):  # type: ignore[no-untyped-def]
+        try:
+            return action()
+        except AccountError as exc:
+            raise click.ClickException(str(exc)) from exc
 
-    def save_user(username: str, password: str, *, first_only: bool = False) -> None:
-        username = username.lower()
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,39}", username):
-            raise click.ClickException("Use 1 to 40 letters, digits, dots, dashes or underscores.")
-        check_password(password)
-        password_hash = generate_password_hash(password)
-        with store.edit() as library:
-            if first_only and library["users"]:
-                raise click.ClickException(existing_accounts)
-            if username in library["users"]:
-                raise click.ClickException("That username already exists.")
-            library["users"][username] = password_hash
-        click.echo(f"Created account: {username}")
+    def save_user(username: str, password: str, household: str | None, role: str | None) -> None:
+        """Create a sign-in. Without households yet, the first account creates the default household as its admin."""
+        def work() -> None:
+            name = valid_name(username)
+            check_password(password)
+            password_hash = generate_password_hash(password)
+            with accounts.edit() as data:
+                target = household
+                if target is None:
+                    if len(data["households"]) > 1:
+                        raise AccountError("There are several households. Choose one with --household.")
+                    if not data["households"]:
+                        data["households"][DEFAULT_HOUSEHOLD] = {"name": "Home"}
+                    target = next(iter(data["households"]))
+                first = not members(data, valid_name(target, "household"))
+                add_account(data, name, password_hash, valid_name(target, "household"), role or ("admin" if first else "user"))
+                saved = data["users"][name]
+            click.echo(f"Created account: {name} ({saved['role']} in household {saved['household']})")
+        cli_errors(work)
 
     @app.cli.command("add-user")
     @click.argument("username")
+    @click.option("--household", help="Household to join. Needed when there is more than one.")
+    @click.option("--admin", "role", flag_value="admin", help="Make the account a household admin.")
     @click.password_option()
-    def add_user(username: str, password: str) -> None:
+    def add_user(username: str, household: str | None, role: str | None, password: str) -> None:
         """Create a household sign-in from the host computer."""
-        save_user(username, password)
+        save_user(username, password, household, role)
 
     @app.cli.command("set-password")
     @click.argument("username")
     @click.password_option()
     def set_password(username: str, password: str) -> None:
-        """Change a household sign-in's password and sign it out on every device."""
-        username = username.lower()
-        check_password(password)
-        with store.edit() as library:
-            if username not in library["users"]:
-                raise click.ClickException("That username does not exist.")
-            library["users"][username] = generate_password_hash(password)
-            library.get("sessions", {}).pop(username, None)
-        click.echo(f"Changed the password for {username} and signed it out everywhere.")
+        """Change a sign-in's password and sign it out on every device."""
+        def work() -> None:
+            name = username.lower()
+            check_password(password)
+            password_hash = generate_password_hash(password)
+            with accounts.edit() as data:
+                set_password_hash(data, name, password_hash)
+            click.echo(f"Changed the password for {name} and signed it out everywhere.")
+        cli_errors(work)
+
+    @app.cli.command("set-role")
+    @click.argument("username")
+    @click.argument("role", type=click.Choice(ROLES))
+    def change_role(username: str, role: str) -> None:
+        """Make a sign-in a household admin or a regular user."""
+        def work() -> None:
+            with accounts.edit() as data:
+                set_role(data, username.lower(), role)  # type: ignore[arg-type]
+            click.echo(f"{username.lower()} is now {role}.")
+        cli_errors(work)
+
+    @app.cli.command("remove-user")
+    @click.argument("username")
+    @click.confirmation_option(prompt="Remove this sign-in together with its wishlist, notes and reading history?")
+    def remove_user(username: str) -> None:
+        """Remove a sign-in and its personal lists."""
+        def work() -> None:
+            name = username.lower()
+            with accounts.edit() as data:
+                household = remove_account(data, name)
+            with households.store(household).edit() as library:
+                forget_member(library, name)
+            click.echo(f"Removed {name} from household {household}.")
+        cli_errors(work)
+
+    @app.cli.command("add-household")
+    @click.argument("household")
+    @click.argument("admin")
+    @click.option("--name", "title", help="Display name, for example 'The Smiths'.")
+    @click.password_option(help="Password for the household's first admin.")
+    def add_household(household: str, admin: str, title: str | None, password: str) -> None:
+        """Create a separate household with its first admin. Households share nothing."""
+        def work() -> None:
+            key = valid_name(household, "household")
+            name = valid_name(admin)
+            check_password(password)
+            password_hash = generate_password_hash(password)
+            with accounts.edit() as data:
+                if key in data["households"]:
+                    raise AccountError("That household already exists.")
+                if name in data["users"]:
+                    raise AccountError("That username is already taken.")
+                if (households.root / key).exists():
+                    raise AccountError(f"The folder for {key} already exists. Move it away first.")
+                data["households"][key] = {"name": (title or key).strip()[:80] or key}
+                add_account(data, name, password_hash, key, "admin")
+            households.store(key)
+            click.echo(f"Created household {key} with admin {name}.")
+        cli_errors(work)
+
+    @app.cli.command("list-households")
+    def list_households() -> None:
+        """Show every household and its sign-ins."""
+        data = accounts.read()
+        if not data["households"]:
+            click.echo("No households yet. Run add-household or create-first-user.")
+        for key, household in data["households"].items():
+            click.echo(f"{key} ({household['name']})")
+            for name, account in sorted(members(data, key).items()):
+                click.echo(f"  {name}  {account['role']}")
+
+    @app.cli.command("remove-household")
+    @click.argument("household")
+    @click.confirmation_option(prompt="Remove this household and all of its sign-ins?")
+    def remove_household(household: str) -> None:
+        """Remove a household's sign-ins and move its library folder aside."""
+        def work() -> None:
+            key = valid_name(household, "household")
+            with accounts.edit() as data:
+                if data["households"].pop(key, None) is None:
+                    raise AccountError("That household does not exist.")
+                for name in members(data, key):
+                    del data["users"][name]
+                    data["sessions"].pop(name, None)
+            moved = households.retire(key)
+            click.echo(f"Removed household {key}." + (f" Its files were moved to {moved}." if moved else ""))
+        cli_errors(work)
 
     @app.cli.command("create-first-user")
     def create_first_user() -> None:
-        """Set up the first household sign-in from the host computer."""
-        if store.read()["users"]:
-            raise click.ClickException(existing_accounts)
+        """Set up the first household admin from the host computer."""
+        if accounts.read()["users"]:
+            raise click.ClickException("An account already exists. Use add-user or add-household for more sign-ins.")
         username = click.prompt("Username")
         password = click.prompt("Password", hide_input=True, confirmation_prompt=True)
-        save_user(username, password, first_only=True)
+        save_user(username, password, None, "admin")
 
     @app.cli.command("seed-demo")
-    def seed_demo() -> None:
+    @click.option("--household", default=DEFAULT_HOUSEHOLD, show_default=True)
+    def seed_demo(household: str) -> None:
         """Add 200 synthetic copies to an empty, separate test library."""
-        if store.path.parent == Path(app.instance_path).resolve():
+        if data_dir == Path(app.instance_path).resolve():
             raise click.ClickException("Set BOOKEEPER_DATA_DIR to a separate test directory first.")
+        if household not in accounts.read()["households"]:
+            raise click.ClickException("That household does not exist.")
         genres = ("Fantasy", "Mystery", "History", "Science Fiction", "Travel")
         rng = Random(200)
-        with store.edit() as library:
+        with households.store(household).edit() as library:
             if library["copies"]:
                 raise click.ClickException("The test catalog must be empty.")
             for index, (adjective, subject) in enumerate((
@@ -195,20 +291,24 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
     def load_user() -> Response | None:
         session.setdefault("csrf", secrets.token_urlsafe(32))
         g.user = session.get("user")
-        library = store.read() if g.user else None
-        users = library["users"] if library else {}
-        g.owner = bool(g.user and g.user == next(iter(users), None))
+        data = accounts.read() if g.user else None
+        account = data["users"].get(g.user) if data else None
+        if data and (
+            account is None or account["household"] not in data["households"]
+            or session.get("token") != data["sessions"].get(g.user)
+        ):
+            session.clear()
+            session["csrf"] = secrets.token_urlsafe(32)
+            g.user = account = None
+        g.household = account["household"] if account else None
+        g.household_name = data["households"][account["household"]]["name"] if data and account else ""
+        g.admin = bool(account and account["role"] == "admin")
         if request.method == "POST":
-            if request.endpoint == "backups.restore" and g.owner:
+            if request.endpoint == "backups.restore" and g.admin:
                 request.max_content_length = MAX_BACKUP + 64 * 1024
             token = request.form.get("csrf", "").encode()
             if not secrets.compare_digest(token, session["csrf"].encode()):
                 abort(400, "This form expired or is invalid. Go back, reload the page and try again.")
-        if library and (g.user not in users or session.get("token") != library.get("sessions", {}).get(g.user)):
-            session.clear()
-            session["csrf"] = secrets.token_urlsafe(32)
-            g.user = None
-            g.owner = False
         if not g.user and request.endpoint not in {None, "login", "static"}:
             return redirect(url_for("login"))
         return None
@@ -250,10 +350,10 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             return False
 
     def start_session(username: str) -> None:
-        token = store.read().get("sessions", {}).get(username)
+        token = accounts.read()["sessions"].get(username)
         if not token:
-            with store.edit() as library:
-                token = library.setdefault("sessions", {}).setdefault(username, secrets.token_urlsafe(32))
+            with accounts.edit() as data:
+                token = data["sessions"].setdefault(username, secrets.token_urlsafe(32))
         session.clear()
         session.permanent = True
         session["user"] = username
@@ -263,7 +363,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
     def login() -> Response | str | tuple[str, int]:
         if g.user:
             return redirect(url_for("home"))
-        users = store.read()["users"]
+        users = accounts.read()["users"]
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()[:40]
             password = request.form.get("password", "")
@@ -278,7 +378,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             attempts_by_name.record(username)
             if limit_address:
                 attempts_by_address.record(address)
-            password_hash = users.get(username)
+            password_hash = users[username]["password"] if username in users else None
             if check_password_hash(password_hash or fallback_hash, password):
                 if password_hash:
                     attempts_by_name.clear(username)
@@ -290,8 +390,8 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
     @app.post("/logout")
     def logout() -> Response:
         if g.user:
-            with store.edit() as library:
-                library.get("sessions", {}).pop(g.user, None)
+            with accounts.edit() as data:
+                data["sessions"].pop(g.user, None)
         session.clear()
         return redirect(url_for("login"))
 
@@ -336,8 +436,8 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             recent=books[:8],
             wishlist=wishlist[:4],
             wishlist_count=len(wishlist),
-            reading_now=currently_reading(library),
-            activity=activity(library, date.today()),
+            reading_now=currently_reading(library, g.user),
+            activity=activity(library, g.user, date.today()),
         )
 
     @app.get("/catalog")
@@ -355,7 +455,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             copies=search_copies(
                 (
                     copy for copy in library["copies"].values()
-                    if (not reading_status or reading_for(library, copy["id"])["status"] == reading_status)
+                    if (not reading_status or reading_for(library, g.user, copy["id"])["status"] == reading_status)
                     and (not loan_status or loan_status == ("lent" if copy["id"] in lent else "available"))
                 ), library["units"], query, selected
             ),
@@ -364,7 +464,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             unplaced=UNPLACED,
             query=query,
             selected=selected,
-            reading=library.get("reading", {}),
+            reading=user_reading(library, g.user),
             reading_status=reading_status,
             reading_statuses=READING_STATUSES,
             loan_status=loan_status,
@@ -469,7 +569,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             duplicate=duplicate,
             notice=notice,
             lookup_result=lookup_result or ("failed" if request.form.get("action") == "lookup" else ""),
-            reading=reading_for(library, copy_id or ""),
+            reading=reading_for(library, g.user, copy_id or ""),
             reading_statuses=READING_STATUSES,
             note=library.get("notes", {}).get(g.user, {}).get(copy_id or "", ""),
             matches=(
@@ -528,9 +628,8 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
             ):
                 abort(409, "Mark this copy returned before removing it.")
             del library["copies"][copy_id]
-            library.get("reading", {}).pop(copy_id, None)
-            for personal_notes in library.get("notes", {}).values():
-                personal_notes.pop(copy_id, None)
+            for personal in (*library.get("reading", {}).values(), *library.get("notes", {}).values()):
+                personal.pop(copy_id, None)
             for loan in library.get("loans", {}).values():
                 if loan["copy_id"] == copy_id:
                     loan["copy_id"] = ""
@@ -539,6 +638,7 @@ def create_app(config: dict[str, object] | None = None) -> Flask:
 
     register_shelves(app, store)
     register_workflows(app, store)
-    register_backups(app, store)
+    register_backups(app, store, lambda: members(accounts.read(), g.household))
     register_todo(app, store)
+    register_settings(app, store, accounts)
     return app
