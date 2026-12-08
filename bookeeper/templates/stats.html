@@ -42,7 +42,7 @@
                     </li>
                 {% endfor %}
             </ul>
-            <p class="muted">A copy can count toward more than one genre.</p>
+            <p class="muted">A copy can count toward more than one genre. <a href="{{ url_for('household.genres') }}">Rename or remove genres</a></p>
         {% else %}<p class="muted">Add genres to books to see them here.</p>{% endif %}
     </section>
 </div>

@@ -215,6 +215,9 @@ summary { cursor: pointer; }
     .member-list { grid-template-columns: minmax(0, 1fr); }
     .member-list > li { gap: .5rem; }
 }
+.genre-list > li { display: grid; grid-template-columns: minmax(8rem, 1fr) auto auto; gap: .5rem 1rem; align-items: center; }
+.genre-list small { display: block; }
+@media (max-width: 40rem) { .genre-list > li { grid-template-columns: minmax(0, 1fr) auto; } .genre-list > li > span { grid-column: 1 / -1; } }
 .compact-list { list-style: none; padding: 0; }
 .compact-list > li { padding: .6rem .85rem; }
 .compact-list > li + li { border-top: 1px solid var(--line); }

@@ -47,6 +47,24 @@ def book_genres(book: BookCopy) -> dict[str, str]:
     return genres
 
 
+def retag_genre(book: BookCopy, key: str, new_label: str) -> bool:
+    """Rename (or with an empty label, remove) one genre on a copy. Returns whether the copy had it.
+
+    Renaming onto a genre the copy already has merges the two, and that genre takes the new spelling.
+    """
+    labels = [label.strip() for label in book.get("genre", "").split(",") if fold(label)]
+    if not any(fold(label) == key for label in labels):
+        return False
+    merged: dict[str, str] = {}
+    for label in labels:
+        if fold(label) in (key, fold(new_label)):
+            label = new_label
+        if label:
+            merged.setdefault(fold(label), label)
+    book["genre"] = ", ".join(merged.values())
+    return True
+
+
 def iso_date(value: str) -> str:
     parsed = date.fromisoformat(value)
     if parsed.isoformat() != value:
@@ -256,6 +274,42 @@ def register_workflows(app: Flask, store: Store) -> None:
             "stats.html", counts=counts, activity=activity(library, g.user, today), year=today.year,
             genres=[(genre_labels[name], count) for name, count in genres.most_common(6)],
         )
+
+    def genre_counts(library: Library) -> list[tuple[str, int]]:
+        labels: dict[str, str] = {}
+        counts: Counter[str] = Counter()
+        for book in library["copies"].values():
+            for name, label in book_genres(book).items():
+                labels.setdefault(name, label)
+                counts[name] += 1
+        return [(labels[name], counts[name]) for name in sorted(labels)]
+
+    @pages.get("/genres")
+    def genres() -> str:
+        return render_template("genres.html", genres=genre_counts(store.read()))
+
+    @pages.post("/genres/change")
+    def change_genre() -> Response:
+        key = fold(request.form.get("genre", ""))
+        action = request.form.get("action")
+        new_label = " ".join(request.form.get("name", "").split()) if action == "rename" else ""
+        if not key or action not in {"rename", "remove"}:
+            abort(400, "Choose a genre to rename or remove.")
+        if action == "rename" and (not new_label or "," in new_label or len(new_label) > 80):
+            abort(400, "Enter a new genre name of up to 80 characters, without commas.")
+        with store.edit() as library:
+            changed = 0
+            for book in library["copies"].values():
+                if retag_genre(book, key, new_label):
+                    changed += 1
+                    if len(book["genre"]) > 80:
+                        # Aborting inside the edit leaves the library file untouched.
+                        abort(409, f"The genres of “{book['title']}” would exceed 80 characters. Nothing was changed.")
+            if not changed:
+                abort(404, "No book has that genre.")
+        books = f"{changed} book{'s' if changed != 1 else ''}"
+        flash(f"Renamed the genre to {new_label} in {books}." if new_label else f"Removed the genre from {books}.", "success")
+        return redirect(url_for("household.genres"))
 
     @pages.get("/sorting")
     def sorting() -> str:

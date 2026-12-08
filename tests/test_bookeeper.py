@@ -681,6 +681,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn(b"Crime Book", self.owner.get("/sorting?genre=").data)
 
 
+    def test_genres_can_be_renamed_merged_and_removed_in_bulk(self):
+        for title, genre in (("Witcher 1", "Fantastyka, general"), ("Witcher 2", "fantastyka"),
+                             ("Hobbit", "Fantasy, General"), ("Atlas", "Travel")):
+            self.assertEqual(self.submit(self.owner, "/copies/new", title=title, genre=genre).status_code, 302)
+        page = self.member.get("/genres").data
+        self.assertIn(b"Fantastyka", page)
+        self.assertIn(b"2 books", page)
+        change = "/genres/change"
+        self.assertEqual(self.submit(self.member, change, genre="fantastyka", action="rename", name="Fantasy").status_code, 302)
+        self.assertEqual(self.submit(self.member, change, genre="GENERAL", action="rename", name="General").status_code, 302)
+        genres = {book["title"]: book["genre"] for book in self.store.read()["copies"].values()}
+        self.assertEqual(genres, {"Witcher 1": "Fantasy, General", "Witcher 2": "Fantasy", "Hobbit": "Fantasy, General",
+                                  "Atlas": "Travel"})
+        self.assertEqual(self.submit(self.member, change, genre="general", action="rename", name="A, B").status_code, 400)
+        self.assertEqual(self.submit(self.member, change, genre="general", action="rename", name="x" * 75).status_code, 409)
+        self.assertEqual({book["genre"] for book in self.store.read()["copies"].values()}, {"Fantasy, General", "Fantasy", "Travel"})
+        self.assertEqual(self.submit(self.member, change, genre="General", action="remove").status_code, 302)
+        self.assertEqual({book["genre"] for book in self.store.read()["copies"].values()}, {"Fantasy", "Travel"})
+        self.assertEqual(self.submit(self.member, change, genre="General", action="remove").status_code, 404)
+
+
 class QuoteTests(unittest.TestCase):
     WIKITEXT = (
         "== Quotes ==\n* It is a truth universally acknowledged, that a single man in possession of a good fortune.\n"

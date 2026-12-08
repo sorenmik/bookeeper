@@ -2,7 +2,7 @@
 {% block title %}Sorting · Bookeeper{% endblock %}
 {% block content %}
 <h1>Sorting suggestions</h1>
-<p>See a suggested order and the current location of each copy. This does not change the catalog.</p>
+<p>See a suggested order and the current location of each copy. This does not change the catalog. To fix misspelled or duplicate genres, <a href="{{ url_for('household.genres') }}">rename or remove genres</a>.</p>
 <form class="card actions sort-form" method="get">
     <label>Sort by <select name="by">
         {% for field in allowed %}<option value="{{ field }}"{% if field == order[0] %} selected{% endif %}>{{ field|capitalize }}</option>{% endfor %}

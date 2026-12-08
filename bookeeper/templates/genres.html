@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Genres · Bookeeper{% endblock %}
+{% block content %}
+<h1>Genres</h1>
+<p class="muted">Rename or remove a genre in every book that has it. Renaming to an existing genre merges the two; renaming <i>general</i> to <i>General</i> fixes the spelling everywhere.</p>
+{% if genres %}
+<ul class="card compact-list genre-list" aria-label="Genres">
+    {% for label, count in genres %}
+    <li>
+        <span><a href="{{ url_for('household.sorting', genre=label) }}">{{ label }}</a> <small>{{ count }} {{ 'book' if count == 1 else 'books' }}</small></span>
+        <form class="inline-form" method="post" action="{{ url_for('household.change_genre') }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <input type="hidden" name="genre" value="{{ label }}">
+            <input type="hidden" name="action" value="rename">
+            <input name="name" required maxlength="80" pattern="[^,]+" value="{{ label }}" aria-label="New name for {{ label }}">
+            <button type="submit">Rename</button>
+        </form>
+        <form method="post" action="{{ url_for('household.change_genre') }}"
+              data-confirm="Remove the genre {{ label }} from {{ count }} {{ 'book' if count == 1 else 'books' }}?">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <input type="hidden" name="genre" value="{{ label }}">
+            <input type="hidden" name="action" value="remove">
+            <button class="danger" type="submit">Remove</button>
+        </form>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}<p class="card">No books have a genre yet.</p>{% endif %}
+{% endblock %}
